@@ -48,13 +48,16 @@ const code = (await host.textContent('.lobby .codigo-grande')).trim();
 console.log('sala', code);
 await host.screenshot({ path: `${shots}/1-lobby-host.png` });
 
-const names = ['Beto', 'Caro', 'Dani'];
+const names = ['Beto', 'Caro', 'Dani']; // Dani entra con el nombre ya guardado (camino del link directo)
 const guests = [];
 for (const [i, n] of names.entries()) {
   const g = await newPlayer(n, i === 0);
+  if (n === 'Dani') await g.context().addInitScript(() => localStorage.setItem('ppt-name', 'Dani'));
   await g.goto(url + '#' + code);
-  await g.fill('#nombre', n);
-  await g.click('[data-form=entrar] button[type=submit]');
+  if (n !== 'Dani') {
+    await g.fill('#nombre', n);
+    await g.click('[data-form=entrar] button[type=submit]');
+  }
   guests.push(g);
 }
 await host.waitForFunction(() => document.querySelectorAll('.jugadores li').length === 4, null, { timeout: 30000 });

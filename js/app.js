@@ -138,7 +138,9 @@ function renderMsg(title, text, back = true) {
 }
 
 function readName() {
-  const v = E.sanitizeName(document.getElementById('nombre')?.value);
+  // Sin campo en pantalla (entrada directa por link con nombre ya guardado) vale el guardado.
+  const input = document.getElementById('nombre');
+  const v = E.sanitizeName(input ? input.value : S.name);
   if (!v) { toast('Poné tu nombre primero'); document.getElementById('nombre')?.focus(); return null; }
   S.name = v; localStorage.setItem('ppt-name', v);
   return v;

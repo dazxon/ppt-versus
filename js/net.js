@@ -139,14 +139,15 @@ export class Room extends EventTarget {
 
 // Busca la sala probando los brokers en orden. Devuelve la Room conectada y el primer estado.
 export async function findRoom(code, preferIdx = null) {
-  const order = preferIdx !== null ? [preferIdx, ...BROKERS.keys()].filter((v, i, a) => a.indexOf(v) === i) : [...BROKERS.keys()];
-  for (const idx of order) {
+  const base = preferIdx !== null ? [preferIdx, ...BROKERS.keys()].filter((v, i, a) => a.indexOf(v) === i) : [...BROKERS.keys()];
+  // Dos vueltas: el retenido a veces no llega, pero el organizador republica cada 4 s,
+  // así que esperar 9 s por broker alcanza para verlo si está ahí.
+  for (const idx of [...base, ...base]) {
     const room = new Room(code, 'guest', idx);
     try { await room.connect(); } catch { room.close(); continue; }
     const st = await new Promise(res => {
-      const t = setTimeout(() => res(null), 4500);
+      const t = setTimeout(() => res(null), 9000);
       room.addEventListener('state', e => { clearTimeout(t); res(e.detail); }, { once: true });
-      room.addEventListener('empty', () => { clearTimeout(t); res(null); }, { once: true });
     });
     if (st) return { room, state: st };
     room.close();

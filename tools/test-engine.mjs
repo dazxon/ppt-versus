@@ -16,7 +16,12 @@ function simulate({ n, mode, bestOf, tiebreak = 'matamata', seed, afk = 0, hostP
   assert.equal(st.players.length, n);
   assert.ok(E.start(st, now, rng));
   const afkSet = new Set(st.players.slice(0, afk).map(p => p.id));
-  let steps = 0;
+  assert.equal(Object.values(st.matches).filter(m => m.status === 'live').length, 0, 'nada arranca durante la cuenta regresiva');
+  E.tick(st, now + E.TIMING.countdown - 1, rng);
+  assert.equal(Object.values(st.matches).filter(m => m.status === 'live').length, 0);
+  now += E.TIMING.countdown;
+  const online = new Set(st.players.map(p => p.id).filter(id => !afkSet.has(id)));
+  let steps = 0, adelanto = false;
   while (st.phase === 'playing') {
     assert.ok(++steps < 200000, 'no termina');
     for (const m of Object.values(st.matches)) {
@@ -28,8 +33,16 @@ function simulate({ n, mode, bestOf, tiebreak = 'matamata', seed, afk = 0, hostP
       }
     }
     now += 500;
-    E.tick(st, now, rng);
+    E.tick(st, now, rng, online);
+    const live = Object.values(st.matches).filter(m => m.status === 'live');
+    const seen = live.flatMap(m => [m.a, m.b]);
+    assert.equal(new Set(seen).size, seen.length, 'nadie juega dos peleas a la vez');
+    if (mode === 'liga' && st.stages.length === 1) {
+      const st0 = st.stages[0];
+      if (live.some(m => m.round > st0.cur)) adelanto = true;
+    }
   }
+  if (mode === 'liga' && n >= 5 && !afk) assert.ok(adelanto, 'en liga se adelantan peleas de fechas siguientes');
   assert.equal(st.phase, 'finished');
   assert.ok(st.players.some(p => p.id === st.champion), 'campeón válido');
   const need = E.winsNeeded(bestOf);
@@ -90,7 +103,7 @@ assert.deepEqual(E.leaguePoints(5, 3, 2), [2, 1]);
   const st = E.newRoom({ code: 'X', hostId: 'h', hostName: 'H', config: { bestOf: 1 }, now });
   E.addPlayer(st, 'z', 'Z', { k: 1 }, now);
   E.start(st, now, Math.random);
-  while (st.phase === 'playing') { now += 1000; E.tick(st, now); }
+  while (st.phase === 'playing') { now += 1000; E.tick(st, now, Math.random, new Set()); }
   const m = Object.values(st.matches)[0];
   assert.equal(m.hands.at(-1).how, 'sorteo');
 }

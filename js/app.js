@@ -60,6 +60,7 @@ function screen(key, html) {
     $app.dataset.screen = key;
     $app.innerHTML = html;
     S.regions = {};
+    window.scrollTo(0, 0);
     return true;
   }
   return false;
@@ -181,12 +182,20 @@ function startHost(room) {
   room.addEventListener('status', e => showNet(e.detail));
   showNet(room.status);
   publish(true);
-  setInterval(() => { if (E.tick(S.eng, Date.now())) publish(); }, 150);
+  setInterval(() => { if (E.tick(S.eng, Date.now(), Math.random, onlineSet())) publish(); }, 150);
   setInterval(() => publish(true), 4000);
   keepAwake();
   window.addEventListener('beforeunload', ev => {
     if (S.eng.phase === 'playing') { ev.preventDefault(); ev.returnValue = ''; }
   });
+}
+
+// Conectados = el organizador + quien mandó algo en los últimos 10 s.
+function onlineSet() {
+  const now = Date.now();
+  const s = new Set([S.me.id]);
+  for (const [id, t] of Object.entries(S.seen)) if (now - t < 10000) s.add(id);
+  return s;
 }
 
 let pubTimer = null, pubDirty = false;
@@ -227,7 +236,7 @@ async function onInput(msg) {
     try {
       const k = await sharedKey(S.me.priv, pk);
       const mv = await openFrom(k, msg.c);
-      if (E.pick(S.eng, msg.id, mv.m, mv.n, mv.mv, Date.now())) { E.tick(S.eng, Date.now()); publish(); }
+      if (E.pick(S.eng, msg.id, mv.m, mv.n, mv.mv, Date.now())) { E.tick(S.eng, Date.now(), Math.random, onlineSet()); publish(); }
     } catch { /* clave equivocada */ }
   } else if (msg.t === 'leave') {
     if (E.removePlayer(S.eng, msg.id)) publish();
@@ -370,15 +379,38 @@ function renderLobby() {
 function stageLabel(st) {
   const stage = st.stages.at(-1);
   if (!stage) return '';
-  if (stage.kind === 'liga') return `Liga · Jornada ${stage.cur + 1} de ${stage.rounds.length}`;
+  if (stage.kind === 'liga') return `Liga · ${stage.rounds.length} fechas`;
   return `${stage.kind === 'desempate' ? 'Desempate' : 'Torneo'} · ${E.roundName(stage.rounds.length, stage.cur)}`;
 }
 
 function myMatchNow(st) {
   const stage = st.stages.at(-1);
   if (!stage) return null;
+  const mine = m => m.a === S.me.id || m.b === S.me.id;
+  if (!stage.bracket) {
+    const ms = stage.rounds.flat().map(id => st.matches[id]).filter(mine);
+    return ms.find(m => m.status === 'live') || ms.filter(m => m.status === 'done' && hostNow() - m.endedAt < 7000).sort((x, y) => y.endedAt - x.endedAt)[0] || null;
+  }
   const ids = stage.rounds[stage.cur] || [];
-  return ids.map(id => st.matches[id]).find(m => m.a === S.me.id || m.b === S.me.id) || null;
+  return ids.map(id => st.matches[id]).find(mine) || null;
+}
+
+// Liga: mi próxima pelea pendiente según el fixture.
+function myNextLeague(st) {
+  const stage = st.stages.at(-1);
+  return stage.rounds.flat().map(id => st.matches[id]).find(m => m.status === 'pending' && (m.a === S.me.id || m.b === S.me.id)) || null;
+}
+
+// Peleas que se muestran en la columna: la ronda del cuadro, o en liga lo que se juega,
+// lo próximo y lo último que terminó.
+function listIds(st) {
+  const stage = st.stages.at(-1);
+  if (stage.bracket) return stage.rounds[stage.cur] || [];
+  const all = stage.rounds.flat().map(id => st.matches[id]);
+  const live = all.filter(m => m.status === 'live');
+  const next = all.filter(m => m.status === 'pending').slice(0, 6);
+  const done = all.filter(m => m.status === 'done').sort((x, y) => y.endedAt - x.endedAt).slice(0, 6);
+  return [...live, ...next, ...done].map(m => m.id);
 }
 
 function pips(n, won, cls) {
@@ -441,39 +473,12 @@ function afterText(st, iWon) {
   return last ? '' : 'Pasás a la siguiente ronda.';
 }
 
-function breakBanner(st) {
-  if (!st.breakUntil) return '';
-  const stage = st.stages.at(-1);
-  const lastRound = stage.cur === stage.rounds.length - 1;
-  return `<p class="pausa">${lastRound ? 'Terminando…' : stage.bracket ? 'La próxima ronda arranca en' : 'La próxima jornada arranca en'} <b data-deadline="${st.breakUntil}" class="seg-num"></b></p>`;
-}
-
-function myZone(st) {
-  const stage = st.stages.at(-1);
-  const playing = inRoom();
-  if (!playing) return `<div class="tarjeta centro"><p class="kicker">Estás mirando</p><p>La ${st.config.mode === 'torneo' ? 'competencia' : 'liga'} ya arrancó. Mirá los cruces en vivo.</p></div>${breakBanner(st)}`;
-  const m = myMatchNow(st);
-  if (m && m.status === 'bye') return `<div class="tarjeta centro"><p class="kicker">${esc(E.roundName(stage.rounds.length, stage.cur))}</p><p class="grande-txt">Pasás directo</p><p>El sorteo te dejó sin rival en esta ronda.</p></div>${breakBanner(st)}`;
-  if (m) return `<div class="tarjeta arena">${arena(st, m)}</div>${breakBanner(st)}`;
-  if (stage.kind === 'liga') return `<div class="tarjeta centro"><p class="kicker">Jornada ${stage.cur + 1}</p><p class="grande-txt">Te toca descansar</p><p>Mirá cómo les va a los demás.</p></div>${breakBanner(st)}`;
-  if (stage.kind === 'desempate') return `<div class="tarjeta centro"><p class="kicker">Desempate</p><p>Se define el primer puesto entre los que quedaron igualados en la punta.</p></div>${breakBanner(st)}`;
-  return `<div class="tarjeta centro"><p class="kicker">Afuera</p><p class="grande-txt">Quedaste eliminado</p><p>Seguí mirando quién se lo lleva.</p></div>${breakBanner(st)}`;
-}
 
 function matchCard(st, m) {
   const need = E.winsNeeded(st.config.bestOf);
   const cls = m.status === 'live' ? 'vivo' : m.status;
   const row = (id, s, side) => `<div class="fila ${m.winner && m.winner === id ? 'gano' : ''} ${m.winner && id && m.winner !== id ? 'cayo' : ''} ${id === S.me.id ? 'yo' : ''}"><span class="n">${id ? esc(nameOf(id)) : (m.status === 'bye' ? '<i>libre</i>' : '<i>a definir</i>')}</span>${m.status !== 'bye' && m.a && m.b ? `<span class="s">${s}</span>` : ''}${m.status === 'live' && m.hand?.picked[side] ? '<span class="ok" title="ya eligió">•</span>' : ''}</div>`;
   return `<div class="cruce ${cls}">${row(m.a, m.sa, 'a')}${row(m.b, m.sb, 'b')}${m.status === 'live' ? `<span class="tag">en vivo · a ${need}</span>` : ''}</div>`;
-}
-
-function roundList(st) {
-  const stage = st.stages.at(-1);
-  const ms = (stage.rounds[stage.cur] || []).map(id => st.matches[id]);
-  const rest = stage.rest?.[stage.cur];
-  return `<h2>${stage.kind === 'liga' ? `Partidos de la jornada ${stage.cur + 1}` : `Cruces · ${esc(E.roundName(stage.rounds.length, stage.cur))}`}</h2>
-    <div class="cruces">${ms.map(m => matchCard(st, m)).join('')}</div>
-    ${rest ? `<p class="chico">Descansa: ${esc(nameOf(rest))}</p>` : ''}`;
 }
 
 function bracket(st, stageIdx) {
@@ -487,7 +492,7 @@ function table(st, stageIdx = 0) {
   const top = rows[0]?.pts;
   return `<div class="tabla-wrap"><table class="tabla">
     <thead><tr><th>#</th><th class="izq">Jugador</th><th title="Partidos jugados">PJ</th><th title="Ganados">G</th><th title="Perdidos">P</th><th title="Manos a favor y en contra">Manos</th><th title="Diferencia de manos">Dif</th><th>Pts</th></tr></thead>
-    <tbody>${rows.map((r, i) => `<tr class="${r.id === S.me.id ? 'yo' : ''} ${r.pts === top && rows.filter(x => x.pts === top).length > 1 ? 'empatado' : ''} ${r.id === st.champion ? 'campeon' : ''}">
+    <tbody>${rows.map((r, i) => `<tr class="${r.id === S.me.id ? 'yo' : ''} ${top > 0 && r.pts === top && rows.filter(x => x.pts === top).length > 1 ? 'empatado' : ''} ${r.id === st.champion ? 'campeon' : ''}">
       <td>${i + 1}</td><td class="izq">${esc(nameOf(r.id))}</td><td>${r.pj}</td><td>${r.pg}</td><td>${r.pp}</td><td>${r.hf}–${r.hc}</td><td>${r.dif > 0 ? '+' : ''}${r.dif}</td><td class="pts">${r.pts}</td></tr>`).join('')}</tbody>
   </table></div>`;
 }
@@ -501,20 +506,217 @@ function overview(st) {
   return parts.join('');
 }
 
+// ---------- vista en vivo ----------
+const otherSide = s => (s === 'a' ? 'b' : 'a');
+
+function phaseOf(m) {
+  if (m.status === 'bye') return 'bye';
+  if (m.status === 'pending') return 'espera';
+  if (m.status === 'done') return 'fin';
+  return m.hand ? 'eligiendo' : 'revela';
+}
+
+// Relato neutro de una mano, para quien mira.
+function handLine(m, h) {
+  if (h.how === 'nadie') return 'Nadie eligió a tiempo · se repite';
+  if (h.w === 'draw') return `Los dos sacaron ${NOMBRES[h.a].toLowerCase()} · se repite`;
+  const w = esc(nameOf(m[h.w]));
+  if (h.how === 'sorteo') return `Nadie eligió tres veces · sorteo para <b>${w}</b>`;
+  if (h.how === 'tiempo') return `${esc(nameOf(m[otherSide(h.w)]))} no llegó a elegir · punto para <b>${w}</b>`;
+  return `${NOMBRES[h[h.w]]} le gana a ${NOMBRES[h[otherSide(h.w)]].toLowerCase()} · punto para <b>${w}</b>`;
+}
+
+function timeline(m, max = 14) {
+  const hs = m.hands.slice(-max);
+  if (!hs.length) return '<ol class="hist vacia"><li>Todavía no hay manos</li></ol>';
+  return `<ol class="hist" aria-label="Manos jugadas">${hs.map(h => `<li class="w-${h.w}" title="Mano ${h.n}">${h.a ? ico(h.a, 'c-a') : '<i>·</i>'}${h.b ? ico(h.b, 'c-b') : '<i>·</i>'}</li>`).join('')}</ol>`;
+}
+
+// Partes de la pelea en grande: cada una se redibuja sola, así las animaciones
+// de un lado no se repiten cuando cambia el otro.
+function focusParts(st, m, manual) {
+  const need = E.winsNeeded(st.config.bestOf);
+  const ph = phaseOf(m);
+  const last = m.hands.at(-1);
+  const showLast = (ph === 'revela' || ph === 'fin') && last;
+  const tag = s => {
+    if (ph === 'fin') return m.winner === m[s] ? 'Gana la serie' : 'Afuera';
+    if (ph === 'eligiendo') return m.hand.picked[s] ? '✓ Ya eligió' : 'Pensando…';
+    if (showLast) return last.w === s ? 'Punto' : last.w === 'draw' ? 'Empate' : '';
+    return '';
+  };
+  const lado = s => `<div class="lado ${s === 'a' ? 'yo' : 'rival'} ${ph === 'fin' ? (m.winner === m[s] ? 'gana' : 'cae') : ''}">
+      <span class="quien">${m[s] === S.me.id ? 'Vos · ' : ''}${tag(s)}&nbsp;</span>
+      <span class="nom">${esc(nameOf(m[s]))}</span>${pips(need, s === 'a' ? m.sa : m.sb, s)}</div>`;
+  const carta = s => {
+    if (showLast) {
+      const res = last.w === s ? 'gana' : last.w === otherSide(s) ? 'pierde' : 'iguala';
+      return `<div class="mano-rev ${s} ${res}" style="grid-area:${s}">${last[s] ? ico(last[s], s === 'a' ? 'c-a' : 'c-b') : '<span class="nada">—</span>'}<span>${last[s] ? NOMBRES[last[s]] : 'Nada'}</span></div>`;
+    }
+    if (ph === 'eligiendo') {
+      const ok = m.hand.picked[s];
+      return `<div class="carta ${s} ${ok ? 'lista' : ''}" style="grid-area:${s}"><span>${ok ? '✓' : '?'}</span><small>${ok ? 'eligió' : 'eligiendo'}</small></div>`;
+    }
+    return `<div class="carta ${s}" style="grid-area:${s}"><span>·</span></div>`;
+  };
+  const centro = ph === 'eligiendo' ? `Mano ${m.hand.n}` : showLast ? `Mano ${last.n}` : ph === 'bye' ? 'Pasa directo' : 'Por empezar';
+  let linea = '';
+  if (ph === 'fin') linea = `<b>${esc(nameOf(m.winner))}</b> gana ${Math.max(m.sa, m.sb)}–${Math.min(m.sa, m.sb)}`;
+  else if (showLast) linea = handLine(m, last);
+  else if (ph === 'eligiendo') linea = m.hand.picked.a && m.hand.picked.b ? 'Los dos eligieron…' : 'Eligiendo en secreto';
+  return [
+    { key: 'label', html: `<p class="foco-label" style="grid-area:label"><span class="en-vivo ${m.status === 'live' ? 'on' : ''}">${m.status === 'live' ? 'En vivo' : ph === 'fin' ? 'Terminó' : 'Pelea'}</span>${manual ? '<button class="btn mini" data-act="auto">Seguir la más pareja</button>' : '<span class="chico">Tocá otra pelea para verla acá</span>'}</p>` },
+    { key: 'ha', html: `<div style="grid-area:ha">${lado('a')}</div>` },
+    { key: 'hb', html: `<div style="grid-area:hb">${lado('b')}</div>` },
+    { key: 'vs', html: `<div class="vs-mid" style="grid-area:vs"><span class="vs">VS</span><span class="mano">${centro}</span></div>` },
+    { key: 'ca', html: carta('a') },
+    { key: 'cb', html: carta('b') },
+    { key: 'centro', html: st.startAt && ph === 'espera' ? `<div class="cuenta-grande" style="grid-area:centro"><small>Arranca en</small><b class="seg-num" data-deadline="${st.startAt}"></b></div>` : '<div style="grid-area:centro"></div>' },
+    { key: 'reloj', html: ph === 'eligiendo' ? `<div class="reloj chico-reloj" style="grid-area:reloj"><div class="barra" data-deadline="${m.hand.deadline}" data-total="${st.config.turnSec * 1000}"></div><span class="seg-num" data-deadline="${m.hand.deadline}"></span></div>` : '<div style="grid-area:reloj"></div>' },
+    { key: 'linea', html: `<p class="resultado ${ph === 'fin' ? 'fin' : ''}" style="grid-area:linea">${linea}&nbsp;</p>` },
+    { key: 'hist', html: `<div style="grid-area:hist">${timeline(m)}</div>` },
+  ];
+}
+
+function setList(id, items) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const keys = items.map(i => i.key).join('|');
+  if (el.dataset.keys !== keys) {
+    el.dataset.keys = keys;
+    el.innerHTML = items.map(i => `<div class="k" data-k="${esc(i.key)}">${i.html}</div>`).join('');
+    [...el.children].forEach((c, i) => { c._h = items[i].html; });
+    return;
+  }
+  [...el.children].forEach((c, i) => { if (c._h !== items[i].html) { c._h = items[i].html; c.innerHTML = items[i].html; } });
+}
+
+function fightCard(st, m, focused) {
+  const ph = phaseOf(m);
+  const last = m.hands.at(-1);
+  const pl = s => {
+    const id = m[s];
+    const won = m.winner && m.winner === id, lost = m.winner && id && m.winner !== id;
+    return `<div class="pl ${s} ${won ? 'gana' : ''} ${lost ? 'cae' : ''} ${id && id === S.me.id ? 'yo' : ''}">
+      <span class="n">${id ? esc(nameOf(id)) : '<i>libre</i>'}</span>
+      ${ph === 'eligiendo' ? `<span class="chk ${m.hand.picked[s] ? 'on' : ''}" title="${m.hand.picked[s] ? 'ya eligió' : 'eligiendo'}">✓</span>` : ''}
+      <span class="pt">${ph === 'bye' || ph === 'espera' ? '' : s === 'a' ? m.sa : m.sb}</span></div>`;
+  };
+  let mid;
+  if (ph === 'eligiendo') mid = `<span class="mm">M${m.hand.n}</span>`;
+  else if ((ph === 'revela' || ph === 'fin') && last) mid = `<span class="mv">${last.a ? ico(last.a, 'c-a') : '<i>·</i>'}${last.b ? ico(last.b, 'c-b') : '<i>·</i>'}</span>`;
+  else mid = `<span class="mm">${ph === 'bye' ? 'bye' : 'vs'}</span>`;
+  const mine = m.a === S.me.id || m.b === S.me.id;
+  const liga = !st.stages[m.stage].bracket;
+  return `<button type="button" class="pelea f-${ph} ${liga ? 'con-fecha' : ''} ${focused ? 'enfoco' : ''} ${mine ? 'mia' : ''}" data-act="foco" data-id="${esc(m.id)}" ${ph === 'bye' ? 'disabled' : ''} aria-label="Ver ${esc(nameOf(m.a))} contra ${esc(nameOf(m.b))}">
+    ${liga ? `<span class="fecha">F${m.round + 1}</span>` : ''}${pl('a')}<div class="mid">${mid}</div>${pl('b')}
+    <div class="tb">${ph === 'eligiendo' ? `<div class="barra" data-deadline="${m.hand.deadline}" data-total="${st.config.turnSec * 1000}"></div>` : ''}</div>
+  </button>`;
+}
+
+// La pelea a mostrar en grande: la que eligió el usuario, o la más pareja.
+function pickFocus(st, ids) {
+  const ms = ids.map(id => st.matches[id]).filter(m => m.status !== 'bye');
+  if (S.focus && !ids.includes(S.focus)) S.focus = null;
+  if (S.focus) return { m: st.matches[S.focus], manual: true };
+  const live = ms.filter(m => m.status === 'live');
+  const auto = S.autoFocus && ids.includes(S.autoFocus) ? st.matches[S.autoFocus] : null;
+  const fresh = auto && auto.status === 'done' && hostNow() - auto.endedAt < 4500;
+  if (auto && (auto.status === 'live' || fresh || !live.length) && auto.status !== 'pending') return { m: auto, manual: false };
+  const score = m => m.sa + m.sb - Math.abs(m.sa - m.sb) * 0.6 + m.hands.length * 0.05;
+  if (live.length) {
+    const best = live.slice().sort((x, y) => score(y) - score(x))[0];
+    S.autoFocus = best.id;
+    return { m: best, manual: false };
+  }
+  const done = ms.filter(m => m.status === 'done').sort((x, y) => y.endedAt - x.endedAt)[0];
+  if (done) { S.autoFocus = done.id; return { m: done, manual: false }; }
+  const pend = ms.find(m => m.status === 'pending' && (m.a === S.me.id || m.b === S.me.id)) || ms.find(m => m.status === 'pending' && m.a && m.b);
+  return pend ? { m: pend, manual: false } : null;
+}
+
+function progress(st) {
+  const stage = st.stages.at(-1);
+  const fin = st.phase === 'finished';
+  const playedAll = Object.values(st.matches).filter(m => m.status === 'done').length;
+  const totalAll = Object.values(st.matches).filter(m => m.status !== 'bye').length;
+  let steps;
+  if (stage.bracket) {
+    steps = stage.rounds.map((r, i) => `<li class="${fin || i < stage.cur ? 'hecho' : i === stage.cur ? 'ahora' : ''}">${esc(E.roundName(stage.rounds.length, i))}</li>`).join('');
+  } else if (stage.rounds.length <= 11) {
+    steps = stage.rounds.map((r, i) => {
+      const ms = r.map(id => st.matches[id]);
+      const cls = ms.every(m => m.status === 'done') ? 'hecho' : ms.some(m => m.status === 'live') ? 'ahora' : '';
+      return `<li class="${cls}" title="Fecha ${i + 1}: ${ms.filter(m => m.status === 'done').length} de ${ms.length} jugadas">F${i + 1}</li>`;
+    }).join('');
+  } else {
+    steps = `<li class="ahora barra-liga"><span style="width:${totalAll ? Math.round(100 * playedAll / totalAll) : 0}%"></span>${playedAll} de ${totalAll}</li>`;
+  }
+  let extra;
+  if (stage.bracket) {
+    const ids = stage.rounds[stage.cur];
+    const alive = new Set(ids.flatMap(id => { const m = st.matches[id]; return m.status === 'done' || m.status === 'bye' ? [m.winner] : [m.a, m.b]; }).filter(Boolean));
+    extra = fin ? 'Terminado' : `Quedan <b>${alive.size}</b> en carrera`;
+  } else extra = `<b>${playedAll}</b> de ${totalAll} peleas jugadas`;
+  return `<div class="progreso"><ol class="pasos">${steps}</ol><span class="chico">${extra}</span></div>`;
+}
+
+// Una sola línea de estado, siempre en el mismo lugar (no empuja nada).
+function myStatus(st) {
+  const stage = st.stages.at(-1);
+  const line = (kicker, txt, cls = '') => `<p class="estado-mio ${cls}"><span class="kicker">${kicker}</span> <span>${txt}</span></p>`;
+  if (st.startAt) {
+    const first = stage.bracket ? myMatchNow(st) : myNextLeague(st);
+    const rival = first && first.status !== 'bye' ? nameOf(first.a === S.me.id ? first.b : first.a) : null;
+    return line('Arranca en <b class="seg-num" data-deadline="' + st.startAt + '"></b>', inRoom() ? (rival ? `Tu primera pelea es contra <b>${esc(rival)}</b>. ¡Preparate!` : first?.status === 'bye' ? 'En la primera ronda pasás directo.' : 'Esperá tu turno.') : 'Estás mirando.', 'cuenta');
+  }
+  if (st.breakUntil) {
+    const lastRound = stage.cur === stage.rounds.length - 1;
+    return line(lastRound ? 'Terminando' : 'Pausa', lastRound ? 'Calculando el resultado…' : `La próxima ronda arranca en <b class="seg-num" data-deadline="${st.breakUntil}"></b>`, 'cuenta');
+  }
+  if (!inRoom()) return line('Estás mirando', 'Tocá cualquier pelea para verla en grande.');
+  const m = myMatchNow(st);
+  if (m && m.status === 'live') return line('Tu pelea', stage.bracket ? `${esc(E.roundName(stage.rounds.length, stage.cur))} · al mejor de ${st.config.bestOf}` : `Fecha ${m.round + 1} · al mejor de ${st.config.bestOf}`, 'ok');
+  if (m && m.status === 'bye') return line(esc(E.roundName(stage.rounds.length, stage.cur)), 'Pasás directo: el sorteo te dejó sin rival.', 'ok');
+  let last = '';
+  if (m && m.status === 'done') {
+    const side = E.sideOf(m, S.me.id);
+    const my = side === 'a' ? m.sa : m.sb, rv = side === 'a' ? m.sb : m.sa;
+    const won = m.winner === S.me.id;
+    last = won ? `Ganaste ${my}–${rv} a ${esc(nameOf(m[otherSide(side)]))}.` : `Perdiste ${my}–${rv} con ${esc(nameOf(m[otherSide(side)]))}.`;
+    if (stage.bracket) return line('Tu pelea', `${last} ${afterText(st, won)}`, won ? 'ok' : 'mal');
+  }
+  if (!stage.bracket) {
+    const nx = myNextLeague(st);
+    if (!nx) return line('Liga', `${last} Ya jugaste todas tus peleas.`);
+    return line('Próxima', `${last} Fecha ${nx.round + 1} contra <b>${esc(nameOf(nx.a === S.me.id ? nx.b : nx.a))}</b>: arranca apenas los dos estén libres.`);
+  }
+  if (stage.kind === 'desempate') return line('Desempate', 'Se define el primer puesto entre los igualados.');
+  return line('Afuera', 'Quedaste eliminado: seguí mirando quién se lo lleva.', 'mal');
+}
+
 function renderGame() {
   const st = S.st;
   const fin = st.phase === 'finished';
   if (screen('game', `
     <section class="juego">
-      <div class="franja"><span id="r-etapa"></span><span class="chip">${esc(S.code)}</span></div>
-      <div id="r-aviso"></div>
-      <div id="r-mio"></div>
-      <div id="r-ronda" class="tarjeta"></div>
+      <div class="franja"><span id="r-etapa"></span><span id="r-aviso" class="aviso-slot"></span><span class="chip">${esc(S.code)}</span></div>
+      <div id="r-progreso"></div>
+      <div class="escenario">
+        <div class="col-foco"><div id="r-estado"></div><div id="r-mio"></div><div id="r-foco" class="tarjeta arena espectador foco-grid"></div></div>
+        <aside class="col-vivo tarjeta" aria-label="Peleas de la ronda"><div id="r-vivo-head"></div><div id="r-peleas" class="peleas"></div></aside>
+      </div>
       <div id="r-resumen" class="tarjeta"></div>
     </section>`)) S.regions = {};
+  document.querySelector('.juego').classList.toggle('terminado', fin);
   setRegion('r-etapa', fin ? 'Terminado' : esc(stageLabel(st)));
+  setRegion('r-progreso', progress(st));
+  const stage = st.stages.at(-1);
+  const ids = fin ? (stage.rounds.at(-1) || []) : listIds(st);
+  const foco = document.getElementById('r-foco');
   if (fin) {
     const me = st.champion === S.me.id;
+    setRegion('r-estado', '');
     setRegion('r-mio', `
       <div class="tarjeta campeon-box">
         <div class="confeti" aria-hidden="true">${Array.from({ length: 24 }, (_, i) => `<i style="--i:${i}"></i>`).join('')}</div>
@@ -523,19 +725,35 @@ function renderGame() {
         <p>${st.config.mode === 'torneo' ? 'Ganó el torneo' : 'Ganó la liga'} · ${esc(cfgText(st.config))}</p>
         ${S.role === 'host' ? `<div class="acciones"><button class="btn primario" data-act="revancha">Revancha con los mismos</button><button class="btn" data-act="nueva">Sala nueva</button></div>` : `<p class="chico">Si ${esc(nameOf(st.hostId) === '—' ? 'el organizador' : nameOf(st.hostId))} arma la revancha, entrás solo.</p>`}
       </div>`);
-    setRegion('r-ronda', '');
-    document.getElementById('r-ronda').hidden = true;
+    const final = stage.bracket ? st.matches[ids[0]] : Object.values(st.matches).filter(m => m.status === 'done').sort((x, y) => y.endedAt - x.endedAt)[0];
+    foco.hidden = !final;
+    if (final) setList('r-foco', focusParts(st, final, false).map(p => p.key === 'label' ? { key: 'label', html: '<p class="foco-label" style="grid-area:label"><span class="en-vivo">La última pelea</span></p>' } : p));
   } else {
-    document.getElementById('r-ronda').hidden = false;
-    setRegion('r-mio', myZone(st));
-    setRegion('r-ronda', roundList(st));
+    setRegion('r-estado', myStatus(st));
+    const mine = myMatchNow(st);
+    if (mine && mine.status === 'live') {
+      setRegion('r-mio', `<div class="tarjeta arena">${arena(st, mine)}<div class="hist-wrap">${timeline(mine)}</div></div>`);
+      foco.hidden = true;
+    } else {
+      setRegion('r-mio', '');
+      const f = pickFocus(st, ids);
+      foco.hidden = !f;
+      if (f) setList('r-foco', focusParts(st, f.m, f.manual));
+    }
   }
+  // Lista de peleas de la ronda.
+  const focusedId = !foco.hidden ? (S.focus || S.autoFocus) : null;
+  const live = ids.filter(id => st.matches[id].status === 'live').length;
+  const rest = stage.rest?.[stage.cur];
+  setRegion('r-vivo-head', `<h2>${fin ? 'Últimas peleas' : stage.kind === 'liga' ? 'Peleas' : esc(E.roundName(stage.rounds.length, stage.cur))}</h2>
+    <p class="chico">${!fin && live ? `<span class="en-vivo on">${live} en vivo</span> · ` : ''}${stage.bracket ? `${ids.length} pelea${ids.length === 1 ? '' : 's'}${rest ? ` · descansa ${esc(nameOf(rest))}` : ''}` : fin ? '' : 'en vivo, próximas y recién terminadas'}</p>`);
+  setList('r-peleas', ids.map(id => ({ key: id, html: fightCard(st, st.matches[id], id === focusedId) })));
   setRegion('r-resumen', overview(st));
   checkHost();
 }
 
 function checkHost() {
-  if (S.role !== 'guest') return setRegion('r-aviso', S.role === 'host' && S.st.phase === 'playing' ? '<p class="aviso-host">Organizás vos: no cierres ni recargues esta pestaña hasta que termine.</p>' : '');
+  if (S.role !== 'guest') return setRegion('r-aviso', S.role === 'host' && S.st.phase === 'playing' ? '<p class="aviso-host" title="La sala vive en tu navegador">Organizás vos: no cierres esta pestaña</p>' : '');
   const gone = Date.now() - S.lastMsgAt > 12000;
   setRegion('r-aviso', gone ? '<p class="alerta">Se perdió contacto con el organizador. Si volvió a abrir la sala, esto sigue solo.</p>' : '');
 }
@@ -557,7 +775,7 @@ setInterval(() => {
   if (!S.st) return;
   if (S.role === 'guest') {
     if (S.st.phase === 'lobby') S.regions['r-jugadores'] = null;
-    S.st.phase === 'lobby' ? renderLobby() : checkHost();
+    S.st.phase === 'lobby' ? renderLobby() : renderGame();
   }
 }, 3000);
 
@@ -568,7 +786,7 @@ async function play(mId, n, mv) {
   S.myPick[key] = mv;
   navigator.vibrate?.(15);
   if (S.role === 'host') {
-    if (E.pick(S.eng, S.me.id, mId, n, mv, Date.now())) { E.tick(S.eng, Date.now()); publish(); }
+    if (E.pick(S.eng, S.me.id, mId, n, mv, Date.now())) { E.tick(S.eng, Date.now(), Math.random, onlineSet()); publish(); }
   } else {
     S.pending = { m: mId, n, mv };
     await sendMove();
@@ -598,6 +816,8 @@ $app.addEventListener('click', async ev => {
   }
   else if (act === 'sacar' && S.role === 'host') { const id = b.dataset.id; S.banned.push(id); E.removePlayer(S.eng, id); publish(); }
   else if (act === 'arrancar' && S.role === 'host') { if (E.start(S.eng, Date.now())) { publish(); keepAwake(); } }
+  else if (act === 'foco') { S.focus = b.dataset.id; const m = myMatchNow(S.st); if (m && m.status === 'live') toast('La vas a ver en grande cuando termine tu pelea'); render(); document.getElementById('r-foco')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  else if (act === 'auto') { S.focus = null; render(); }
   else if (act === 'jugar') play(b.dataset.m, Number(b.dataset.n), b.dataset.mv);
   else if (act === 'salir') { S.room.send({ t: 'leave', id: S.me.id }); setTimeout(() => { location.href = './'; }, 300); }
   else if (act === 'revancha' && S.role === 'host') { E.rematch(S.eng); S.myPick = {}; publish(); }

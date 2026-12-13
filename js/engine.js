@@ -9,6 +9,8 @@ export const LIMITS = { maxPlayers: 64, nameLen: 20 };
 export const TIMING = {
   grace: 800,        // ms extra que acepta el host después del deadline (latencia)
   reveal: 2600,      // ms mostrando las dos manos antes de la siguiente
+  countdown: 15000,  // ms de cuenta regresiva al largar
+  rest: 4000,        // liga: ms mínimos entre una pelea y la siguiente del mismo jugador
   roundBreak: 6000,  // ms entre ronda y ronda
   maxDoubleTimeouts: 2, // a la tercera mano en que nadie juega, se sortea
 };
@@ -212,15 +214,16 @@ export function start(st, now, rng = Math.random) {
   const ids = st.players.map(p => p.id);
   if (st.config.mode === 'torneo') buildBracket(st, ids, 'torneo', 'Torneo', 't', rng);
   else buildLeague(st, ids, rng);
-  startRound(st, now);
+  st.startAt = now + TIMING.countdown;
   return true;
 }
 
 function curStage(st) { return st.stages[st.stages.length - 1]; }
 
-function startRound(st, now) {
+function startRound(st, now, available = null) {
   const stage = curStage(st);
   st.breakUntil = null;
+  if (!stage.bracket) { scheduleLeague(st, stage, now, available); return; }
   for (const id of stage.rounds[stage.cur]) {
     const m = st.matches[id];
     if (m.status === 'pending' && m.a && m.b) startMatch(st, m, now);
@@ -291,12 +294,16 @@ function propagate(st, m) {
 }
 
 // Avanza el reloj. Devuelve true si cambió algo (hay que publicar).
-export function tick(st, now, rng = Math.random) {
+export function tick(st, now, rng = Math.random, available = null) {
   if (st.phase !== 'playing') return false;
+  if (st.startAt) {
+    if (now < st.startAt) return false;
+    st.startAt = null;
+    startRound(st, now, available);
+    return true;
+  }
   let changed = false;
-  const stage = curStage(st);
-  for (const id of stage.rounds[stage.cur]) {
-    const m = st.matches[id];
+  for (const m of Object.values(st.matches)) {
     if (m.status !== 'live') continue;
     if (m.hand) {
       const both = m.hand.picked.a && m.hand.picked.b;
@@ -307,17 +314,54 @@ export function tick(st, now, rng = Math.random) {
       changed = true;
     }
   }
-  const roundDone = stage.rounds[stage.cur].every(id => ['done', 'bye'].includes(st.matches[id].status));
-  if (roundDone) {
+  const stage = curStage(st);
+  let stageDone;
+  if (stage.bracket) {
+    stageDone = stage.rounds[stage.cur].every(id => ['done', 'bye'].includes(st.matches[id].status));
+  } else {
+    if (scheduleLeague(st, stage, now, available)) changed = true;
+    stageDone = stage.rounds.every(r => r.every(id => st.matches[id].status === 'done'));
+    if (stageDone) stage.cur = stage.rounds.length - 1;
+  }
+  if (stageDone) {
     if (st.breakUntil === null) {
       st.breakUntil = now + (isLastRound(st) ? 2500 : TIMING.roundBreak);
       changed = true;
     } else if (now >= st.breakUntil) {
-      advance(st, now, rng);
+      advance(st, now, rng, available);
       changed = true;
     }
   }
   return changed;
+}
+
+// Liga sin esperar la fecha: cada pelea arranca apenas sus dos jugadores están libres
+// (y conectados, si se sabe). Se respeta el orden del fixture como prioridad.
+function scheduleLeague(st, stage, now, available) {
+  const all = stage.rounds.flat().map(id => st.matches[id]);
+  const busy = new Set();
+  for (const m of all) {
+    if (m.status === 'live') { busy.add(m.a); busy.add(m.b); }
+    if (m.status === 'done' && now - m.endedAt < TIMING.rest) { busy.add(m.a); busy.add(m.b); }
+  }
+  const pending = all.filter(m => m.status === 'pending');
+  let started = false;
+  const tryStart = strict => {
+    for (const m of pending) {
+      if (m.status !== 'pending' || busy.has(m.a) || busy.has(m.b)) continue;
+      if (strict && available && !(available.has(m.a) && available.has(m.b))) continue;
+      startMatch(st, m, now);
+      busy.add(m.a); busy.add(m.b);
+      started = true;
+    }
+  };
+  tryStart(true);
+  // Si nadie está jugando y lo que queda es de gente desconectada, se juega igual (pierden por tiempo).
+  if (!started && pending.length && !all.some(m => m.status === 'live') && busy.size === 0) tryStart(false);
+  // Fecha "actual" = la más atrasada que todavía tiene peleas sin terminar.
+  const idx = stage.rounds.findIndex(r => r.some(id => st.matches[id].status !== 'done'));
+  if (idx >= 0) stage.cur = idx;
+  return started;
 }
 
 function isLastRound(st) {
@@ -325,12 +369,11 @@ function isLastRound(st) {
   return stage.cur === stage.rounds.length - 1;
 }
 
-function advance(st, now, rng) {
+function advance(st, now, rng, available) {
   const stage = curStage(st);
   if (stage.cur < stage.rounds.length - 1) {
     stage.cur++;
-    // Saltar rondas vacías (liga de 2 no tiene; por las dudas).
-    startRound(st, now);
+    startRound(st, now, available);
     return;
   }
   // Terminó la etapa.
@@ -348,7 +391,7 @@ function advance(st, now, rng) {
   }
   if (tied.length === 1) { finish(st, top.id, now); return; }
   buildBracket(st, tied.map(r => r.id), 'desempate', 'Desempate', `d${st.stages.length}-`, rng);
-  startRound(st, now);
+  startRound(st, now, available);
 }
 
 function finish(st, champion, now) {
@@ -388,5 +431,5 @@ export function publicView(st, now) {
 export function rematch(st) {
   st.phase = 'lobby';
   st.stages = []; st.matches = {}; st.secret = {};
-  st.breakUntil = null; st.champion = null; st.finishedAt = null;
+  st.breakUntil = null; st.champion = null; st.finishedAt = null; st.startAt = null;
 }

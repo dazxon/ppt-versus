@@ -74,11 +74,15 @@ async function config(cfg) {
 const all = [host, ...guests];
 async function playUntilDone(tag, afk = null) {
   const t0 = Date.now();
-  let shotArena = false, shotReveal = false;
+  let shotArena = false, shotReveal = false, shotSpect = false, shotCount = false;
   while (true) {
     if (Date.now() - t0 > 240000) throw new Error('no terminó ' + tag);
     const done = await Promise.all(all.map(p => p.evaluate(() => window.__ppt.st?.phase === 'finished')));
     if (done.every(Boolean)) break;
+    if (!shotCount && await guests[0].$('.estado-mio.cuenta')) { await guests[0].screenshot({ path: `${shots}/2b-${tag}-cuenta.png` }); shotCount = true; }
+    if (!shotSpect && afk && await afk.$('.estado-mio.mal') && await afk.$('#r-foco:not([hidden]) .carta, #r-foco:not([hidden]) .mano-rev')) {
+      await afk.screenshot({ path: `${shots}/7-${tag}-espectador.png` }); shotSpect = true;
+    }
     for (const p of all) {
       if (p === afk) continue;
       const btns = await p.$$('.jugada');

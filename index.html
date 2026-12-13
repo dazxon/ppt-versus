@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PPT Versus — piedra, papel o tijera online en liga o torneo</title>
+<meta name="description" content="Armá una sala, pasá el link o el código y jugá piedra, papel o tijera mano a mano contra tus amigos: torneo con eliminación o liga todos contra todos. Gratis y sin registro.">
+<meta name="theme-color" content="#ff4d5e">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://dazxon.github.io/ppt-versus/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PPT Versus">
+<meta property="og:locale" content="es_AR">
+<meta property="og:url" content="https://dazxon.github.io/ppt-versus/">
+<meta property="og:title" content="PPT Versus — ¿te animás a un mano a mano?">
+<meta property="og:description" content="Piedra, papel o tijera online: torneo de eliminación o liga todos contra todos. Entrá con el link o el código de sala.">
+<meta property="og:image" content="https://dazxon.github.io/ppt-versus/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="PPT Versus: una piedra blanca sobre fondo rojo contra una tijera blanca sobre fondo celeste, con un VS amarillo en el medio">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="PPT Versus — ¿te animás a un mano a mano?">
+<meta name="twitter:description" content="Piedra, papel o tijera online: torneo de eliminación o liga todos contra todos.">
+<meta name="twitter:image" content="https://dazxon.github.io/ppt-versus/og.png">
+
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebApplication","name":"PPT Versus","url":"https://dazxon.github.io/ppt-versus/","applicationCategory":"GameApplication","operatingSystem":"Any","inLanguage":"es","description":"Piedra, papel o tijera online por salas, en modo torneo o liga.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+</script>
+<link rel="preload" href="fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="vendor/qrcode.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-piedra" viewBox="0 0 100 100">
+      <path d="M22 58 L30 30 L52 18 L74 26 L84 50 L78 74 L54 84 L30 78 Z" fill="currentColor"/>
+      <path d="M30 30 L46 44 L52 18 M46 44 L84 50 M46 44 L40 66 L30 78 M40 66 L78 74" fill="none" stroke="var(--ink)" stroke-width="3.5" stroke-linejoin="round" opacity=".55"/>
+    </symbol>
+    <symbol id="i-papel" viewBox="0 0 100 100">
+      <path d="M24 14 H62 L78 30 V86 H24 Z" fill="currentColor"/>
+      <path d="M62 14 V30 H78" fill="none" stroke="var(--ink)" stroke-width="3.5" stroke-linejoin="round" opacity=".55"/>
+      <path d="M34 46 H68 M34 58 H68 M34 70 H56" stroke="var(--ink)" stroke-width="4.5" stroke-linecap="round" opacity=".55"/>
+    </symbol>
+    <symbol id="i-tijera" viewBox="0 0 100 100">
+      <path d="M44 56 L86 16 L90 22 L54 62 Z M56 56 L14 16 L10 22 L46 62 Z" fill="currentColor"/>
+      <circle cx="34" cy="74" r="13" fill="none" stroke="currentColor" stroke-width="8"/>
+      <circle cx="66" cy="74" r="13" fill="none" stroke="currentColor" stroke-width="8"/>
+      <circle cx="50" cy="58" r="3.5" fill="var(--ink)"/>
+    </symbol>
+  </defs>
+</svg>
+
+<header class="top">
+  <a class="marca" href="./" aria-label="PPT Versus, inicio">
+    <svg class="marca-ico" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-piedra"/></svg>
+    <span>PPT <b>Versus</b></span>
+  </a>
+  <span id="estado-red" class="red" role="status" aria-live="polite"></span>
+</header>
+
+<main id="app" tabindex="-1">
+  <section class="portada">
+    <h1>Piedra, papel o tijera <span>mano a mano</span></h1>
+    <p class="bajada">Cargando…</p>
+  </section>
+  <noscript><p class="aviso">PPT Versus necesita JavaScript para jugar.</p></noscript>
+</main>
+
+<footer class="pie">
+  <p>Gratis, sin registro y sin servidor: la sala vive en el navegador de quien la crea. <a href="https://github.com/dazxon/ppt-versus">Código</a></p>
+</footer>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

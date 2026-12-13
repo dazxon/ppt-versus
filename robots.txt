@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://dazxon.github.io/ppt-versus/sitemap.xml
